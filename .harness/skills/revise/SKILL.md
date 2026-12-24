@@ -1,50 +1,56 @@
 ---
 name: revise
 description: >
-  Plan changes to ALREADY-WRITTEN manuscript content: place @EDIT markers
-  and preserve original prose in ORIGINAL/DELETE blocks for the draft
-  skill to execute. Use when the user says "revise", "change section X",
-  "rewrite this part", "expand/shorten/delete content", or wants to modify
-  existing text. Writes NO prose itself.
+  Plan larger changes to ALREADY-WRITTEN manuscript content: place @EDIT
+  markers and preserve original prose in ORIGINAL/DELETE blocks for the
+  draft skill to execute. Use when the user says "revise", "rewrite section
+  X", "modify/change section X", "expand/shorten/delete content", or wants
+  changes that span paragraphs or add claims or sources. Writes no prose
+  itself. Not needed for a small edit inside one paragraph.
+argument-hint: "[section or file] [what to change and why]"
 ---
 
-# revise — Change Planner
+# revise: change planner
 
-The only entry point for changing written content. You read, mark, and
-hand off — the draft skill writes. This separation keeps every change
-reviewable: the marker states the intent, the ORIGINAL block preserves
-what it replaces, and the validator enforces the pairing (E-MARKER).
+You read, mark and hand off, and the draft skill writes. The marker states
+the intent and the ORIGINAL block preserves what it replaces, so the user
+can review every larger change.
 
-## Workflow position
+The cycle is scaffold (new content) → draft → review → **revise**
+(changes) → draft → review.
 
-scaffold (new content) → draft → review → **revise** (changes) → draft → review
+## Small edits
 
-## Activation sequence (in order)
+A change the user asked for, within one paragraph, that adds no new claim or source, may be edited directly. Validate it and show the before and after. Anything larger goes through revise.
 
-1. **Policy.** Run `python3 .harness/engine/validate.py --show-config`;
-   note `workflow.markers` (exact tokens) and `scope.statement`.
-2. **Intake.** Require both before proceeding: the SCOPE (which
-   section(s)/file(s)) and the CHANGE BRIEF (for each change: what —
-   rewrite/expand/shorten/delete/insert; where; why). Ask for whatever
-   is missing and wait.
-3. **Read targets.** If pre-existing @EDIT/ORIGINAL/DELETE blocks are
-   found, report them and ask whether to keep or replace them.
+If the request qualifies, make the edit and stop here. If the user asks
+for markers anyway, use the procedure below.
+
+## Procedure
+
+1. **Policy.** Read `python3 .harness/engine/validate.py --show-config`
+   once per session. Here you need `workflow.markers` (exact tokens) and
+   `scope.statement`.
+2. **Intake.** You need the SCOPE (which section(s)/file(s)) and the
+   CHANGE BRIEF (for each change: rewrite/expand/shorten/delete/insert,
+   where, and why). Ask for whatever is missing and wait.
+3. **Read targets.** If @EDIT/ORIGINAL/DELETE blocks already exist, report
+   them and ask whether to keep or replace them.
 4. **Change Plan approval.** Present a table: change-id (chg-001, ...),
    operation, location (file + heading/paragraph), instruction summary,
    sources involved. WAIT for approval.
-5. **Place markers.** For each approved change, in id order:
-   - REWRITE: put the `@EDIT[id|REWRITE]` instruction above the prose,
-     wrap the prose it replaces in ORIGINAL begin/end block markers
-     (commented out so the manuscript still builds)
+5. **Place markers** in change-id order:
+   - REWRITE: put the `@EDIT[id|REWRITE]` instruction above the prose and
+     wrap that prose in ORIGINAL begin/end block markers, commented out so
+     the manuscript still builds
    - INSERT: place `@EDIT[id|INSERT]` with an unambiguous anchor
-   - DELETE: wrap the doomed prose in DELETE begin/end block markers
-     (commented out)
-6. **Verify the contract.** Run
-   `python3 .harness/engine/validate.py <files>` — every REWRITE must
-   pair with its ORIGINAL block, every block must close (E-MARKER
-   errors mean you placed markers wrong; fix before handing off).
-7. **Handoff.** Report the marker inventory and instruct the user to run
-   the **draft** skill to execute the changes.
+   - DELETE: wrap the prose in DELETE begin/end block markers, commented
+     out
+6. **Verify.** Run `python3 .harness/engine/validate.py <files>`. An
+   E-MARKER error means a REWRITE lacks its ORIGINAL block or a block is
+   not closed. Fix it before handing off.
+7. **Handoff.** Report the marker inventory and tell the user that the
+   **draft** skill executes the changes.
 
 ## Marker syntax (tokens come from harness/70-workflow.json)
 
@@ -68,20 +74,17 @@ paragraphs placed with `.harness/engine/docxtool.py`:
 
 - `insert <file> N --text "@EDIT[chg-001|REWRITE] ..." --marker --before`
   puts the instruction above the target paragraph.
-- Wrap the untouched original in block markers the same way:
+- Wrap the untouched original the same way: a
   `==== ORIGINAL chg-001 ====` paragraph before it and
-  `==== END ORIGINAL chg-001 ====` after (DELETE blocks likewise).
-  Block content stays visible in Word but is prose-check-exempt; the
-  strict gate blocks delivery until draft consumes it.
-- Verify pairing exactly as for LaTeX:
-  `python3 .harness/engine/validate.py <file>` (E-MARKER).
+  `==== END ORIGINAL chg-001 ====` after it (DELETE blocks likewise).
+  Block content stays visible in Word and is exempt from prose checks.
+  The strict gate blocks delivery until draft consumes it.
+- Verify pairing with `python3 .harness/engine/validate.py <file>`.
+- A small direct edit uses `docxtool.py replace`, which protects the
+  citation placeholders.
 
-## Hard rules
+## Rules
 
-- NO prose. If a change is small enough that you are tempted to just
-  make it, you still place a marker — the draft skill executes, the
-  audit trail survives.
-- Never delete original text: REWRITE/DELETE targets are preserved in
-  commented blocks until draft consumes them.
+- Apart from small edits, write no prose here.
+- Preserve REWRITE/DELETE targets verbatim until draft consumes them.
 - Change-ids are unique and sequential within the session.
-- Branch gate and protected paths apply as always.

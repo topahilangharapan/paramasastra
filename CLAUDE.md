@@ -1,60 +1,60 @@
-# CLAUDE.md — Research Project Instructions
+# CLAUDE.md: research project instructions
 
-This project uses **Paramasastra**, a research harness: every mechanically-checkable rule
-is declared in `harness.json` and enforced by code (Claude Code hooks, git
-pre-commit, CI). Hook blocks are authoritative — fix the violation, never
-work around a block.
+This is an academic manuscript project governed by **Paramasastra**, a
+research harness. Rules that code can check are declared in `harness/` and
+enforced by Claude Code hooks, git pre-commit and CI. When a hook blocks
+something, fix the violation. If the rule itself looks wrong, tell the user
+instead of working around it.
 
-## Ground rules
+The project's scope, citation policy and branch rules are added to the
+conversation at session start. For the full effective policy, run
+`python3 .harness/engine/validate.py --show-config`.
 
-1. **Read the `harness/` config directory first.** It is the live policy,
-   split by concern: project paths, git workflow, protected paths, prose
-   rules, citations, scope, LaTeX conventions, enforcement wiring. Inspect
-   the effective merged policy with
-   `python3 .harness/engine/validate.py --show-config`.
-2. **Scope**: see `harness/50-scope.json`. If a topic is borderline,
-   STOP and ask before writing.
-3. **Citations**: never invent a reference. Every cite key must already
-   exist in the configured bib file(s); every entry needs its required
-   identifier fields (DOI/ISBN), which CI verifies against Crossref and
-   OpenLibrary. If no source exists, say so instead of citing.
-4. **Git**: never edit on a protected branch; stage files explicitly;
-   include the configured commit trailer; push the feature branch at
-   session end.
-5. **Prose**: academic register; no em-dashes; no forbidden AI vocabulary
-   (the validator enforces this on every edit in manuscript paths).
-6. **Word manuscripts (.docx)**: never Edit/Write a .docx — it is a zip
-   of XML and the gate blocks it. Use
-   `python3 .harness/engine/docxtool.py` (cat/show/outline/cites/
-   replace/insert/delete/add-cite/new). `replace` must carry every
-   `{{field:k}}` citation placeholder shown by `show`. Citations are
-   native Zotero/Word fields and must resolve to entries in the bib;
-   the validator reports .docx findings by paragraph index.
+## Judgment rules (code cannot check these)
+
+- Never invent a reference. If no source exists, say so instead of citing.
+- Open the cited source and check that it supports the claim attributed to
+  it. A matching title is not evidence.
+- Stay within the declared research scope. If a topic is borderline, stop
+  and ask before writing.
+- Prefer primary sources, summarize them honestly, and never overstate
+  findings.
+- Write in an academic register, without em-dashes.
 
 ## Writing workflow
 
-On a fresh clone of the template, run **setup** first: it interviews for
-the project's identity and rewrites every placeholder (project name,
-scope statement, title, author) across the config.
+On a fresh clone of the template, run **setup** first. It interviews the
+user and replaces the placeholders across the config.
 
-Manuscript work goes through the lifecycle skills (in `.claude/skills/`
-after install): **scaffold** (structure + @TODO briefs for new content) →
-**draft** (prose) → **review** (audit + triage). Changes to written
-content go through **revise** (places @EDIT markers) → draft → review —
-never rewrite written prose directly. Broken marker pairs and leftover
-markers are blocked by the validator (`E-MARKER`, `--strict-markers`).
-Figures are repaired with **fix-figure** (render–inspect–fix, verified
-visually twice).
+- New content: **scaffold** (structure and @TODO briefs), then **draft**
+  (prose), then **review** (audit and triage).
+- Larger changes to written content: **revise** (places @EDIT markers),
+  then draft, then review.
+- Diagrams with visual defects: **fix-figure**.
+- Oral examination practice: **defend**.
+- Changes to the harness itself: **update-harness**.
 
-## Judgment rules (not mechanically enforceable — follow deliberately)
+These skills stop for the user's approval at set points. Keep those stops.
 
-- Verify that cited sources actually support the claims attributed to them.
-- Keep argumentation within the declared research scope.
-- Prefer primary sources; summarize honestly; never overstate findings.
+A change the user asked for, within one paragraph, that adds no new claim or source, may be edited directly. Validate it and show the before and after. Anything larger goes through revise.
+
+## Word manuscripts (.docx)
+
+A .docx is a zip of XML, so Edit and Write would corrupt it. Use
+`python3 .harness/engine/docxtool.py` (cat/show/outline/cites/replace/
+insert/delete/add-cite/new). `replace` must carry every `{{field:k}}`
+citation placeholder that `show` prints. The validator reports .docx
+findings by paragraph index.
+
+## Git
+
+Work on a feature branch, stage files explicitly, and end commit messages
+with the configured trailer. Push the feature branch at session end.
 
 ## Layout
 
-- `paper/` or `src/` — the manuscript; this is what the harness governs
-  (prose rules block here)
-- `references.bib` — bibliography (typed policy in `harness.json`)
-- `.harness/` — enforcement engine; do not edit unless asked
+- `paper/` or `src/`: the manuscript, where the harness rules apply
+- `references.bib`: bibliography (policy in `harness/40-citations.json`)
+- `references/`: the source shelf, holding every source that may be cited
+- `harness/`: the project's rules
+- `.harness/`: the enforcement engine, not to be edited unless asked

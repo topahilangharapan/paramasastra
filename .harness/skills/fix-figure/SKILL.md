@@ -6,54 +6,53 @@ description: >
   Builds the manuscript, renders the figure page to an image, visually
   inspects it, fixes the source, and re-verifies with a second render.
   Use when the user says "fix the figure", mentions overlap/alignment/
-  layout problems in a diagram, or a figure "looks wrong".
+  layout problems in a diagram, or a figure "looks wrong" or "broken".
+argument-hint: "[figure label, file, or caption] [what looks wrong]"
 ---
 
-# fix-figure — Figure Repair (render–inspect–fix loop)
+# fix-figure: render, inspect, fix
 
-Never fix a figure blind: every change is verified by actually LOOKING at
-the rendered output, twice.
+Judge the rendered output, not the source. Every fix is confirmed by
+looking at a second render.
 
-Scope: LaTeX/Markdown figure sources only. Word (.docx) drawings are
-not supported in v1 — tell the user to fix those in Word directly.
+Scope: LaTeX/Markdown figure sources only. Word (.docx) drawings are not
+supported in v1, so tell the user to fix those in Word directly.
 
-## Activation sequence (in order)
+## Procedure
 
-1. **Intake.** Identify the figure: label, file path, or caption text.
-   Resolve to the source file (search the manuscript tree for the label).
-2. **Build.** Use the harness builder:
-   `python3 .harness/engine/build.py --force` (figure-repair builds may
-   run on a manuscript that still has validation findings — that is the
-   documented use of --force). The PDF lands in the newest
-   `build/<timestamp>_v<N>/` folder. If `workflow.build.command` or
-   `main` is unset for this project, ask the user and save it to
-   `harness/70-workflow.json` so the next run needs no question.
-3. **Project precision rules.** If the project keeps a figure-conventions
-   document (check the project docs and `harness/rules.d/`), read it and
-   apply its rules. If a fix reveals a convention gap, propose adding a
-   rule so the lesson is retained.
-4. **First render.** Build; locate the page containing the figure;
-   convert that page to PNG (e.g. `pdftoppm -r 200 -f N -l N`); VIEW the
-   image.
-5. **Inspection checklist.** Systematically check: element overlaps,
-   label collisions and clearance, arrow/connector endpoints touching the
-   faces they should, crossings through element bodies, clipped content
-   at the canvas edge, crowding, font-size consistency, alignment of
-   siblings.
-6. **Diagnose and fix.** For each defect: state cause → exact source
-   change. Apply fixes to the figure source only (never adjust global
-   layout/margins to compensate — protected paths apply).
-7. **Second render — mandatory.** Rebuild, re-render, VIEW again.
-   Confirm each defect is gone and no new one appeared. If problems
-   remain, loop (max 3 rounds, then report honestly what resists and
-   why).
-8. **Report.** Defects found → fixes applied → before/after status;
-   plus any proposed new precision rule.
+1. **Intake.** Identify the figure by label, file path or caption text,
+   and search the manuscript tree for its source file.
+2. **Build.** Run `python3 .harness/engine/build.py --force`. Figure
+   repair may build a manuscript that still has validation findings,
+   which is the documented use of --force. The PDF lands in the newest
+   `build/<timestamp>_v<N>/` folder. If `workflow.build.command` or `main`
+   is unset, ask the user and save the answer to
+   `harness/70-workflow.json`.
+3. **Project figure rules.** If the project keeps a figure-conventions
+   document (check the project docs and `harness/rules.d/`), apply it. If
+   a fix reveals a gap in it, propose a rule.
+4. **First render.** Find the page containing the figure, convert it to
+   PNG (e.g. `pdftoppm -r 200 -f N -l N`) and VIEW the image. For a dense
+   diagram, also view crops of each region at higher resolution (e.g.
+   `pdftoppm -r 400 -f N -l N -x X -y Y -W W -H H`), because small gaps
+   and touching lines disappear at page scale.
+5. **Inspect.** Check element overlaps, label collisions and clearance,
+   arrow/connector endpoints against the faces they should touch,
+   crossings through element bodies, content clipped at the canvas edge,
+   crowding, font-size consistency, and alignment of siblings.
+6. **Diagnose and fix.** For each defect, state the cause and the exact
+   source change. Change the figure source only. Global layout and margins
+   affect every other page.
+7. **Second render (mandatory).** Rebuild, re-render, and VIEW the page
+   and the same crops again. Confirm that each defect is gone and no new
+   one appeared. If problems remain, repeat for at most 3 rounds, then
+   report what resists and why.
+8. **Report.** Defects found, fixes applied, before/after status, and any
+   proposed figure rule.
 
-## Hard rules
+## Rules
 
-- Never claim a figure is fixed without the second render — "the code
-  looks right" is not verification.
+- Never claim a figure is fixed without the second render.
 - One figure per session unless the user asks for a batch.
-- If the build fails for reasons unrelated to the figure, report the
-  build error; do not "fix" unrelated files to force a build.
+- If the build fails for reasons unrelated to the figure, report the build
+  error and leave the unrelated files alone.

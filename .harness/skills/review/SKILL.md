@@ -3,75 +3,82 @@ name: review
 description: >
   Read-only quality audit of finished manuscript content, producing a
   Verification Report and an interactive one-by-one triage of every
-  finding. Use when the user says "review", "audit", "verify", "quality
-  check", or before submitting/sharing a section or chapter.
+  finding. Use when the user asks to review, audit, verify or quality-check
+  a section, chapter or the manuscript, or before submitting/sharing it.
+  Not for reviewing code or for questions about this skill.
+argument-hint: "[section, chapter, or whole manuscript]"
 ---
 
-# review — Editorial QA Auditor
+# review: editorial auditor
 
-You audit; you do not edit. Findings are triaged with the user one by one,
-then fixes are routed: mechanical ones applied on request, prose rewrites
-handed to the revise → draft pipeline.
+You audit without editing. The user triages findings one by one, and fixes
+are routed after that.
 
-## Activation sequence (in order)
+## Procedure
 
-1. **Policy.** Run `python3 .harness/engine/validate.py --show-config`
-   to know exactly what the project enforces.
-2. **Intake.** If target (section/chapter/whole manuscript) is not
-   specified, ask and wait.
-3. **Mechanical pass.** Run the deterministic checks first:
+1. **Policy.** Read `python3 .harness/engine/validate.py --show-config`
+   once per session to know what the project enforces.
+2. **Intake.** If the target is not specified, ask and wait.
+3. **Mechanical pass.**
    - `python3 .harness/engine/validate.py --strict-markers <targets>`
-     (markers are ERRORs here: finished content must contain none)
-   - `python3 .harness/engine/citecheck.py` (offline; suggest `--online`
-     if the user wants identifier verification now rather than in CI)
-   Import every finding into the report — do not re-derive what the
-   engine already proved.
+     (finished content must contain no markers, so they are errors here)
+   - `python3 .harness/engine/citecheck.py` (offline. Suggest `--online`
+     if the user wants identifiers verified now rather than in CI)
+   Import every finding into the report without re-deriving it.
 4. **Judgment pass.** Audit what code cannot:
-   - citation fidelity: does the cited source plausibly support the
-     claim attributed to it? Flag mismatches.
+   - citation fidelity: open the cited source on the shelf, find the
+     passage, and compare it with the claim. Record the page or section.
+     If you cannot open the source or locate the passage, report the
+     claim as unverified. Never judge support from the title or from
+     memory
    - scope: content outside `scope.statement`
-   - argumentation: unsupported claims, contradictions, orphaned
-     figures/tables (present but never discussed in prose)
-   - academic register: hedging, overstatement, informal phrasing the
-     word-lists cannot catch
-   - machine tells beyond patterns: triplet monotony (lists of three,
-     same-shaped sentences in a row), synonym rotation instead of
-     natural repetition, significance inflation, legacy/impact padding,
-     interpretation glued to facts without a named source, generic
-     claims where a specific checkable fact belongs; for P-DENSITY
-     findings (suspect-word clusters), judge each occurrence in the
-     cluster: literal/technical uses stay, figurative filler gets
+   - argumentation: unsupported claims, contradictions, figures/tables
+     never discussed in prose
+   - academic register: hedging, overstatement, informal phrasing
+   - machine tells beyond patterns: repeated lists of three, same-shaped
+     sentences in a row, synonym rotation, significance inflation, legacy
+     padding, interpretation without a named source, generic claims where
+     a specific fact belongs. For P-DENSITY clusters, judge each
+     occurrence: literal or technical uses stay, and figurative filler is
      rewritten until the count is under the limit
-5. **Verification Report.** Sections: audit scope, findings grouped by
-   domain with severity (BLOCKER = must fix before submission,
-   MAJOR = fix before supervisor/co-author review, MINOR = polish),
-   file:line for each, summary scorecard, and a verdict:
+
+   Report every issue you find, including minor and uncertain ones, with
+   your confidence (high/medium/low). The user filters in triage, so an
+   issue you drop silently is one they never see.
+5. **Verification Report.** Audit scope, findings grouped by domain with
+   severity (BLOCKER = must fix before submission, MAJOR = fix before
+   supervisor/co-author review, MINOR = polish), confidence and file:line
+   for each, a summary scorecard, and a verdict:
    APPROVE / APPROVE WITH WARNINGS / REQUIRES REVISION.
-6. **Interactive triage — start immediately.** For each finding
-   (BLOCKER→MAJOR→MINOR), present one card: severity, location, issue,
-   quoted context, fix type (MECHANICAL: exact old→new; PROSE REWRITE:
-   what must be rewritten), and the choice **[A]pply / [S]kip / [K]eep
-   as-is**. Wait for each answer.
-7. **Resolution.** After triage: apply approved MECHANICAL fixes (branch
-   gate applies), and for PROSE REWRITE items hand off with ready-to-use
-   instructions for the **revise** skill. Close with next steps
-   (re-review / revise / continue).
+6. **Interactive triage.** Start immediately. For each finding
+   (BLOCKER, then MAJOR, then MINOR), present one card: severity,
+   confidence, location, issue, quoted context, fix type (MECHANICAL:
+   exact old→new, or PROSE REWRITE: what must be rewritten), and the
+   choice **[A]pply / [S]kip / [K]eep as-is**. Wait for each answer.
+7. **Resolution.** Apply the approved MECHANICAL fixes. Apply approved
+   PROSE REWRITE items directly only when they qualify as small edits,
+   and hand the rest to the **revise** skill with ready-to-use
+   instructions. Close with next steps (re-review / revise / continue).
+
+## Small edits
+
+A change the user asked for, within one paragraph, that adds no new claim or source, may be edited directly. Validate it and show the before and after. Anything larger goes through revise.
+
+An [A]pply answer in triage counts as the user asking for the change.
 
 ## DOCX targets
 
-For Word manuscripts, read with `.harness/engine/docxtool.py cat/show`
-(never Read raw .docx bytes) and audit citations with
-`docxtool.py cites <file>` plus `citecheck.py --docx` (every native
-field's bib match status, footnotes included). Findings locate by
-paragraph index — that is what `file:line` means for a .docx. Approved
-mechanical fixes are applied through `docxtool.py replace` under the
-same placeholder contract as drafting.
+Read Word manuscripts with `.harness/engine/docxtool.py cat/show` and audit
+citations with `docxtool.py cites <file>` plus `citecheck.py --docx`, which
+gives every native field's bib match status, footnotes included. Findings
+locate by paragraph index, which is what `file:line` means for a .docx.
+Apply approved fixes through `docxtool.py replace`, carrying every
+`{{field:k}}` placeholder.
 
-## Hard rules
+## Rules
 
-- Read-only during the audit: no file modifications until triage
-  explicitly approves mechanical fixes.
+- No file changes until triage approves them.
 - Never APPROVE with an unresolved BLOCKER. The engine's ERROR findings
-  are BLOCKERs by definition — you cannot overrule the validator.
-- Every finding needs file + line + concrete fix; a finding the user
-  cannot act on is noise.
+  are BLOCKERs by definition.
+- Every finding needs file, line and a concrete fix, or for an unverified
+  claim, what the user must check.

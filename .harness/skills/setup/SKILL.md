@@ -6,19 +6,19 @@ description: >
   outright and walking every setting, with no silent defaults), then
   rewrite every project-specific touchpoint consistently (harness
   config, LaTeX metadata, docs). Use when the user says "set up the project",
-  "initialize the template", "new project from template", or
-  "first-time setup". Never use it to change harness rules (that is
+  "initialize the template/project", "configure this template",
+  "new project from template", or "first-time setup". Never use it to change harness rules (that is
   update-harness) or to create chapters (that is scaffold).
 ---
 
 # setup: initialize a new project from the template
 
 You convert template placeholders into this project's real values, once,
-before any writing starts. Everything you touch is user-config surface
-(`harness/` fragments, `config/settings.tex`, docs). You never touch the
-engine, hooks, or `_internals/`.
+before any writing starts. You change only user configuration
+(`harness/` fragments, `config/settings.tex`, docs), never the engine,
+hooks, or `_internals/`.
 
-## Activation sequence (in order)
+## Procedure
 
 1. **Read state.** Run `python3 .harness/engine/validate.py --show-config`.
    Read `harness/00-project.json`, `harness/50-scope.json`, and
@@ -35,14 +35,11 @@ engine, hooks, or `_internals/`.
      whether the user really wants to reconfigure; if yes, every change
      is an overwrite and needs explicit confirmation.
 3. **Branch gate.** If the current branch is in `git.protected_branches`,
-   run `git checkout -b chore/setup-project` BEFORE the first edit (the
-   branch gate and bash guard block all edits on protected branches).
+   run `git checkout -b chore/setup-project` BEFORE the first edit.
    If the working tree is dirty, warn the user first.
-4. **Intake.** Ask EVERYTHING; assume nothing. Show the current value
-   of each setting as a suggestion the user may accept, but every item
-   needs an explicit answer: never apply a value the user has not seen
-   and confirmed. Batch the questions into two themed rounds instead of
-   dripping them one at a time.
+4. **Intake.** Ask about every setting below. Show the current value as
+   a suggestion the user may accept, but apply only values the user has
+   seen and confirmed. Batch the questions into two themed rounds.
 
    Round 1, identity (the user must answer each):
    - Manuscript format: LaTeX or Word (.docx). Ask outright, do NOT
@@ -138,22 +135,17 @@ When the user picks Word as the manuscript format:
 - Do NOT create the `.docx` file: the scaffold skill creates it later
   via `.harness/engine/docxtool.py new`.
 
-## Hard rules
+## Rules
 
 - Never edit `_internals/`, `template/`, or `main.tex`; setup needs none
   of them (title and author flow through `config/settings.tex`).
 - Never overwrite a non-placeholder value without per-value
   confirmation; a second run must never destroy a configured project.
 - Preserve JSONC comments: surgical string edits only.
-- Never edit `.claude/settings.json`, `.claude/skills/`, or
-  `.claude/commands/` directly; they are generated, so change the source
-  under `.harness/` and re-run `scripts/install-harness.sh`.
-- The doctor's verdict is authoritative: never finish while
-  `python3 .harness/engine/doctor.py` exits non-zero.
-- Zero assumptions: every touchpoint in the map is asked about, and a
-  value is applied only after the user has seen and confirmed it.
-  Suggestions are allowed; silent defaults are not.
-- Two themed interview rounds; batch the questions, never drip them.
+- Never edit `.claude/settings.json` or `.claude/skills/` directly. They
+  are generated, so change the source under `.harness/` and re-run
+  `scripts/install-harness.sh`.
+- Do not finish while `python3 .harness/engine/doctor.py` exits non-zero.
 
 ## Example
 
