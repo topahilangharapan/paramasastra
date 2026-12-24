@@ -4,8 +4,8 @@ A hardcoded AI-harness for academic research and journal writing. The idea:
 markdown instructions to an AI are *advisory* — the model can drift or
 hallucinate past them. This template moves every mechanically-checkable rule
 into **code that runs deterministically**, and keeps only judgment rules
-(scope, argument quality, source fidelity) in instructions, refreshed into
-the AI's context every single turn.
+(scope, argument quality, source fidelity) in instructions. Those stay
+short, because current models follow a rule stated once.
 
 The name is Indonesian, from Sanskrit: **paramasastra** — *parama*
 (supreme) + *śāstra* (science, treatise) — the classical term for the
@@ -22,7 +22,7 @@ enforced as law, not suggested as style.
 | Formats | LaTeX + Markdown/Quarto + Word (.docx) | Covers manuscripts and research notes; .docx is parsed/edited via the stdlib OOXML engine (no pandoc/python-docx dependency) |
 | Citation policy | Offline + online | Offline: cite keys must exist, entries typed, identifier fields required. Online: DOIs verified via Crossref, ISBNs via OpenLibrary, titles fuzzy-matched — a fabricated reference cannot survive CI |
 | Coverage | Manuscript only (`manuscript_paths`) | The harness governs the thesis/journal/paper being written; everything else is out of its jurisdiction. An optional per-project `notes_paths` zone can be added where rules warn instead of block |
-| Scope guard | Keyword deny-list (warn) + per-turn digest | Mechanical early warning without blocking legitimate related-work mentions |
+| Scope guard | Keyword deny-list (warn) + scope statement in the session context | Mechanical early warning without blocking legitimate related-work mentions |
 | Git policy | Fully configurable in JSON | Branch gate, bulk-add ban, commit trailer — each independently switchable |
 
 ## Quick start
@@ -33,7 +33,7 @@ enforced as law, not suggested as style.
 gh repo create my-new-paper --template topahilangharapan/paramasastra --private --clone
 cd my-new-paper
 
-# 2. Install enforcement (hooks, skills, slash commands)
+# 2. Install enforcement (hooks, skills)
 bash scripts/install-harness.sh
 
 # 3. Open Claude Code and run /setup: it interviews you once and fills
@@ -96,21 +96,31 @@ the loader falls back to it when no `harness/` directory exists.
 
 1. **Claude Code hooks** (`.harness/hooks/`, wired via `.claude/settings.json`)
    — branch gate, protected paths, bulk-add ban enforced *before* the action
-   (including a bash mutation guard: `sed -i`/redirects/`mv`/`rm` cannot
-   bypass the gates via the shell); every edited file validated
-   *immediately after*, with errors fed straight back to the AI to fix;
-   a policy digest generated **from the config** injected into context
-   every turn, including **skill auto-activation directives** — when the
-   prompt matches `workflow.skill_triggers`, the hook injects a hard
-   instruction to invoke that lifecycle skill, so skill activation no
-   longer depends on the model noticing; and a **turn-end gate** — the
-   Stop hook blocks Claude from finishing a turn while modified manuscript
-   files have validator errors.
+   (including a bash mutation guard for `sed -i`, redirects, `mv`, `rm`
+   and similar); every edited file validated *immediately after*, with
+   errors fed straight back to the AI to fix; and a **turn-end gate**: the
+   Stop hook sends Claude back once when modified manuscript files have
+   validator errors, and tells you if any remain after that. A config
+   that cannot be parsed closes the gates until it is repaired.
+   A policy digest generated **from the config** (scope, citation policy,
+   git rules) enters the context at session start and again after
+   compaction. Each prompt adds one line with the current branch.
 2. **git pre-commit** (`.githooks/pre-commit`) — steps declared in
    `enforcement.pre_commit.checks`; model-independent, works for any AI or
    human author.
 3. **CI** (`.github/workflows/harness.yml`) — full-tree validation, online
    citation verification (cached), protected-path PR gate.
+
+**Known limit of the bash guard.** It reads shell commands, including
+nested ones such as `bash -c`, `$(...)` and `xargs`. It cannot see into a
+script passed to another interpreter, so `python3 -c` can write a file
+without being stopped at that moment. The turn-end gate, pre-commit and CI
+check the resulting files.
+
+`python3 .harness/engine/selftest.py` proves the enforcement: it runs the
+validator, the Claude Code hooks and the pre-commit gate against throwaway
+fixtures, and checks both what must be blocked and what must pass. CI runs
+it on every push.
 
 ## Adding a rule (no code, ever)
 
@@ -133,7 +143,9 @@ Add an enforcement step by appending its id to
 ## Included skills (the writing workflow)
 
 Eight skills ship in `.harness/skills/` (installed into `.claude/skills/` by
-the installer). Five form the manuscript lifecycle; markers declared in
+the installer). Claude picks a skill from its description, or you call it
+by name, such as `/draft` or `/review`. Four form the manuscript lifecycle.
+They stop for your approval at set points; markers declared in
 `harness/70-workflow.json` carry the handoff between them, and the engine
 enforces the contract (E-MARKER: broken pairs are errors; the review gate
 runs `--strict-markers` where any leftover marker is an error):
@@ -143,14 +155,19 @@ runs `--strict-markers` where any leftover marker is an error):
 | `setup` | One-time project initialization from the template: interview, rewrite placeholders (project name, scope, title, author), verify | No |
 | `scaffold` | Design structure of NEW content: headings, labels, source mapping, @TODO briefs | No — instructions only |
 | `draft` | Turn @TODO briefs and @EDIT markers into citation-backed prose | Yes |
-| `review` | Read-only audit: mechanical pass (validator + citecheck) + judgment pass, then one-by-one interactive triage | No (mechanical fixes only after triage approval) |
-| `revise` | Plan changes to EXISTING content: place @EDIT markers, preserve originals | No — markers only |
+| `review` | Read-only audit: mechanical pass (validator + citecheck) + judgment pass, then one-by-one interactive triage | No (mechanical fixes and small edits only after triage approval) |
+| `revise` | Plan changes to EXISTING content: place @EDIT markers, preserve originals | No — markers only, apart from small edits |
 | `fix-figure` | Render → visually inspect → fix → re-render loop for diagrams (build command from `harness/70-workflow.json`) | No |
 | `defend` | Defense examiner: grills you on your manuscript with grounded questions (3 escalating personas), grades answers, tracks readiness via the coverage engine (`.harness/engine/grillmap.py`) | No — records coverage only |
 | `update-harness` | Change the harness itself, doctor-verified | — |
 
 The cycle: **scaffold → draft → review**, then **revise → draft → review**
-for every change thereafter. The doctor lints every skill's path
+for larger changes thereafter. Small edits skip the markers, and git
+history records them:
+
+A change the user asked for, within one paragraph, that adds no new claim or source, may be edited directly. Validate it and show the before and after. Anything larger goes through revise.
+
+The doctor lints every skill's path
 references, so skills cannot go stale silently.
 
 ## Updating the harness itself (self-consistency)
@@ -165,8 +182,8 @@ Telling the AI "update the harness" is a first-class, safe operation:
   it verifies config sanity, that every declared enforcement check id is
   implemented, that hook wiring points at real scripts, that **docs
   reference only files that exist** (no stale documentation), that this
-  README documents every check id, and that installed `.claude` hooks
-  haven't drifted from `.harness/claude-settings-hooks.json`.
+  README documents every check id, and that installed `.claude` hooks and
+  skills haven't drifted from `.harness/`.
 - The doctor runs automatically: in the PostToolUse hook whenever a
   harness-surface file is edited (an inconsistent edit is blocked and fed
   back to the AI), in pre-commit via the `doctor` check, in CI, and in the
@@ -277,9 +294,9 @@ python3 .harness/engine/citecheck.py --online    # verify DOIs/ISBNs now
 ## What deliberately stays soft
 
 Scope judgment, whether a source really supports a claim, and prose quality
-need reasoning — code can't check them. They live in `CLAUDE.md` and in the
-per-turn digest, plus (recommended) an LLM-side citation-fidelity review
-before submission. Everything else is hard.
+need reasoning — code can't check them. They live in `CLAUDE.md` and the
+skills. The `review` skill opens each cited source and compares it with the
+claim, which is recommended before submission. Everything else is hard.
 
 ## License
 
