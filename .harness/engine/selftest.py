@@ -3,7 +3,9 @@
 
 Proves, mechanically, that every hardcoded rule family actually blocks:
 for each family, a violating fixture is validated and the expected
-finding code must appear. If a future engine or config change silently
+finding code must appear. The Claude Code hooks and the git pre-commit
+gate run as real processes against a throwaway repo, checking both what
+must be blocked and what must pass. If a future engine or config change silently
 disables an enforcement, this test fails — in CI, on every push.
 
 Usage: selftest.py   (exit 0 = all enforcements verified)
@@ -290,6 +292,258 @@ def run_namespace_preservation_case():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+# ------------------------------------------------------------ gate cases
+# The hooks and pre-commit are what actually stop an edit, so they are
+# tested as real processes in a throwaway git repo.
+
+def git(cwd, *args):
+    return subprocess.run(["git", "-C", cwd, *args], capture_output=True,
+                          text=True, timeout=60)
+
+
+class GateRepo:
+    """Throwaway repo with this harness installed and one clean commit."""
+
+    def __init__(self, branch="feat/t"):
+        self.root = os.path.realpath(tempfile.mkdtemp())
+        for d in ("harness", ".harness", ".githooks"):
+            shutil.copytree(os.path.join(TEMPLATE_ROOT, d),
+                            os.path.join(self.root, d),
+                            ignore=shutil.ignore_patterns(
+                                "__pycache__", "cache"))
+        self.write("references.bib", "")
+        self.write("_internals/paper.sty", "% style\n")
+        self.write("_internals/title page.tex", "% title\n")
+        self.write("paper/s/x.tex", "Plain prose.\n")
+        self.env = {k: v for k, v in os.environ.items()
+                    if k != "ALLOW_PROTECTED" and not k.startswith("GIT_")}
+        self.env.update(CLAUDE_PROJECT_DIR=self.root,
+                        PYTHONDONTWRITEBYTECODE="1")
+        git(self.root, "init", "-q")
+        git(self.root, "checkout", "-q", "-b", branch)
+        for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"),
+                     ("commit.gpgsign", "false"),
+                     ("core.hooksPath", ".githooks")):
+            git(self.root, "config", k, v)
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "--no-verify", "-m", "init")
+
+    def write(self, rel, text):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def hook(self, name, **payload):
+        return subprocess.run(
+            [sys.executable, os.path.join(self.root, ".harness", "hooks", name)],
+            input=json.dumps(payload), capture_output=True, text=True,
+            cwd=self.root, env=self.env, timeout=120)
+
+    def commit(self):
+        return subprocess.run(
+            ["git", "commit", "-q", "-m", "x"], cwd=self.root, env=self.env,
+            capture_output=True, text=True, timeout=120)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+
+BAD = "We delve into this.\n"
+BLOCK, PASS = 2, 0
+
+# (branch, command, expected exit code)
+BASH_CASES = [
+    ("main", "ls 2>/dev/null", PASS),
+    ("main", "ls > /dev/null 2>&1", PASS),
+    ("main", "ls &>/dev/null", PASS),
+    ("main", "grep -n 'a > b' x.tex", PASS),
+    ("main", 'grep ">" x.tex', PASS),
+    ("main", "grep 'rm -rf' x.tex", PASS),
+    ("main", "git log --oneline", PASS),
+    ("main", "echo hi > paper/x.tex", BLOCK),
+    ("main", "echo hi >> paper/x.tex", BLOCK),
+    ("main", "echo hi >| paper/x.tex", BLOCK),
+    ("main", "echo hi &> paper/x.tex", BLOCK),
+    ("main", "ls | tee paper/x.tex", BLOCK),
+    ("main", "sed -i '' s/a/b/ paper/s/x.tex", BLOCK),
+    ("main", "sed -Ei s/a/b/ paper/s/x.tex", BLOCK),
+    ("main", "ls\nrm paper/s/x.tex", BLOCK),
+    ("main", "ls && /bin/rm paper/s/x.tex", BLOCK),
+    ("main", "X=1 mv paper/s/x.tex y", BLOCK),
+    ("main", "for f in a b; do rm $f; done", BLOCK),
+    ("main", "echo \"$(rm paper/s/x.tex)\"", BLOCK),
+    ("main", "echo `rm paper/s/x.tex`", BLOCK),
+    ("main", "bash -c 'rm paper/s/x.tex'", BLOCK),
+    ("main", "bash <<'E'\nrm paper/s/x.tex\nE", BLOCK),
+    ("main", "cat <<'E'\na > b; rm x\nE", PASS),
+    ("main", "find paper -name '*.tex' | xargs rm", BLOCK),
+    ("main", "find paper -exec rm {} ;", BLOCK),
+    ("main", "diff <(rm paper/s/x.tex) b", BLOCK),
+    ("main", "echo 'unclosed > paper/x.tex", BLOCK),
+    ("main", "python3 .harness/engine/docxtool.py cat a.docx", PASS),
+    ("main", "python3 .harness/engine/docxtool.py delete a.docx 1", BLOCK),
+    ("main", "git commit -m x", BLOCK),
+    ("main", "git -C . commit -m x", BLOCK),
+    ("main", "git -c a.b=c --no-pager commit -m x", BLOCK),
+    ("feat/t", "git commit -m 'git add .'", PASS),
+    ("feat/t", "git add .gitignore", PASS),
+    ("feat/t", "git add ./paper/s/x.tex", PASS),
+    ("feat/t", "git add .", BLOCK),
+    ("feat/t", "git add ./", BLOCK),
+    ("feat/t", "git add -v .", BLOCK),
+    ("feat/t", "git add -vA", BLOCK),
+    ("feat/t", "git -C . add --all", BLOCK),
+    ("feat/t", "echo hi > paper/x.tex", PASS),
+    ("feat/t", "echo hi > _internals/paper.sty", BLOCK),
+    ("feat/t", "cat _internals/paper.sty 2>/dev/null", PASS),
+    ("feat/t", "curl -O https://example.invalid/a.pdf", BLOCK),
+    ("feat/t", "grep 'curl x' notes.md", PASS),
+]
+
+
+def gate_bash():
+    bad = []
+    for br in ("main", "feat/t"):
+        with GateRepo(br) as r:
+            for b, cmd, want in BASH_CASES:
+                if b != br:
+                    continue
+                got = r.hook("pre_tool_gate.py", tool_name="Bash",
+                             tool_input={"command": cmd}).returncode
+                if got != want:
+                    bad.append(f"on {br}: {cmd!r} exit {got}, want {want}")
+    return bad
+
+
+def gate_broken_config():
+    bad = []
+    with GateRepo() as r:
+        r.write("harness/99-x.json", "{ bad")
+        for tool, ti, want in (
+                ("Write", {"file_path": r.root + "/paper/s/x.tex"}, BLOCK),
+                ("Write", {"file_path": r.root + "/_internals/paper.sty"},
+                 BLOCK),
+                ("Bash", {"command": "ls"}, BLOCK),
+                ("Edit", {"file_path": r.root + "/harness/99-x.json"}, PASS),
+                ("Write", {"file_path": "/elsewhere/x"}, PASS)):
+            got = r.hook("pre_tool_gate.py", tool_name=tool,
+                         tool_input=ti).returncode
+            if got != want:
+                bad.append(f"{tool} {ti}: exit {got}, want {want}")
+        got = r.hook("post_edit_validate.py", tool_name="Edit", tool_input={
+            "file_path": r.root + "/harness/99-x.json"}).returncode
+        if got != BLOCK:
+            bad.append(f"post-edit on broken config: exit {got}, want 2")
+        got = r.hook("stop_gate.py").returncode
+        if got != BLOCK:
+            bad.append(f"turn end on broken config: exit {got}, want 2")
+        git(r.root, "add", "harness/99-x.json")
+        if r.commit().returncode == 0:
+            bad.append("commit with a broken config went through")
+    return bad
+
+
+def gate_stop():
+    bad = []
+
+    def expect(label, r, want, **payload):
+        out = r.hook("stop_gate.py", **payload)
+        if out.returncode != want:
+            bad.append(f"{label}: exit {out.returncode}, want {want}")
+        return out
+
+    with GateRepo() as r:
+        expect("clean tree", r, PASS)
+        r.write("paper/s/x.tex", BAD)
+        expect("single modified file", r, BLOCK)
+        out = expect("second stop must not deadlock", r, PASS,
+                     stop_hook_active=True)
+        if "P-VOCAB" not in out.stdout:
+            bad.append("second stop hides the remaining errors")
+    with GateRepo() as r:
+        r.write("paper/ch9/sec-a/sec-a.tex", BAD)
+        expect("file in a new directory", r, BLOCK)
+    with GateRepo() as r:
+        r.write("paper/s/two words.tex", BAD)
+        expect("file name with a space", r, BLOCK)
+    with GateRepo() as r:
+        git(r.root, "mv", "paper/s/x.tex", "paper/s/y.tex")
+        expect("clean rename", r, PASS)
+        r.write("paper/s/y.tex", BAD)
+        expect("renamed then edited", r, BLOCK)
+    with GateRepo() as r:
+        os.remove(os.path.join(r.root, "paper/s/x.tex"))
+        expect("deleted file", r, PASS)
+    return bad
+
+
+def gate_pre_commit():
+    bad = []
+    with GateRepo() as r:
+        git(r.root, "rm", "-q", "_internals/paper.sty")
+        if r.commit().returncode == 0:
+            bad.append("deleting a protected file was committed")
+    with GateRepo() as r:
+        git(r.root, "mv", "_internals/title page.tex", "moved.tex")
+        if r.commit().returncode == 0:
+            bad.append("moving a protected file out was committed")
+    with GateRepo() as r:
+        r.write("paper/s/two words.tex", BAD)
+        git(r.root, "add", "paper/s/two words.tex")
+        if r.commit().returncode == 0:
+            bad.append("errors in a file name with a space were committed")
+    with GateRepo() as r:
+        r.write("paper/s/two words.tex", "Plain prose.\n")
+        git(r.root, "add", "paper/s/two words.tex")
+        c = r.commit()
+        if c.returncode != 0:
+            bad.append(f"clean commit was refused: {c.stderr}")
+    return bad
+
+
+def gate_xref_subset():
+    """Two changed files may reference labels in unchanged files."""
+    bad = []
+    with GateRepo() as r:
+        def sec(slug, body):
+            rel = f"paper/ch1/sec-{slug}/sec-{slug}.tex"
+            r.write(rel, f"\\section{{{slug}}}\n\\label{{sec:{slug}}}\n{body}\n")
+            return os.path.join(r.root, rel)
+
+        def run(*files):
+            return subprocess.run(
+                [sys.executable, os.path.join(HERE, "validate.py"), *files],
+                capture_output=True, text=True, env=r.env, timeout=120).stdout
+
+        sec("a", "Text.")
+        b, c = sec("b", "See~\\ref{sec:a}."), sec("c", "Text.")
+        if "L-XREF" in run(b, c):
+            bad.append("valid \\ref to an unchanged file was reported")
+        c = sec("c", "See~\\ref{sec:ghost}.")
+        if "sec:ghost" not in run(b, c):
+            bad.append("unknown \\ref was not reported")
+        sec("a", "See~\\ref{sec:elsewhere}.")
+        if "sec:elsewhere" in run(b, c):
+            bad.append("finding reported for a file that was not requested")
+        c = sec("c", "\\label{sec:a}")
+        if "sec:a" not in run(b, c):
+            bad.append("label duplicated from an unchanged file was missed")
+    return bad
+
+
+GATES = [
+    ("gate: bash commands", gate_bash),
+    ("gate: broken config closes the gates", gate_broken_config),
+    ("gate: turn end", gate_stop),
+    ("gate: pre-commit", gate_pre_commit),
+    ("gate: cross-references on a subset", gate_xref_subset),
+]
+
+
 def main():
     failures = []
     for name, files, args, expected in CASES:
@@ -307,7 +561,12 @@ def main():
           "docxtool: namespace preservation")
     if err:
         failures.append(err)
-    total = len(CASES) + 2
+    for name, fn in GATES:
+        bad = fn()
+        print(f"[{'ok ' if not bad else 'FAIL'}] {name}")
+        if bad:
+            failures.append(f"FAIL {name}:\n  " + "\n  ".join(bad))
+    total = len(CASES) + 2 + len(GATES)
     print(f"\nselftest: {total - len(failures)}/{total} "
           "enforcement(s) verified")
     if failures:

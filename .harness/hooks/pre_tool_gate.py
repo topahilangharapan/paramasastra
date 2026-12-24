@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""PreToolUse gate — config-driven. Reads harness.json:
+"""PreToolUse gate — config-driven. Reads the harness config:
   git.require_feature_branch / protected_branches / forbid_bulk_add /
   block_commit_on_protected, protected_paths.deny / confirm / override_env.
 Blocks with exit 2 (stderr fed back to Claude); 'confirm' paths emit
-permissionDecision: ask.
+permissionDecision: ask. A config that cannot be parsed closes the gate:
+only edits inside harness/ pass, so the config can be repaired.
 """
 import json
 import os
@@ -13,7 +14,23 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
-from validate import repo_root, load_config, relpath, norm  # noqa: E402
+from validate import repo_root, try_load_config, relpath, norm  # noqa: E402
+from shellscan import (ShellParseError, git_subcommand,  # noqa: E402
+                       invocations, scan)
+
+# Used only when the shell scanner cannot parse a command:
+RAW_BULK_ADD = re.compile(r"\bgit\s+add\s+(\.|-A\b|--all\b)")
+RAW_COMMIT = re.compile(r"\bgit\s+commit\b")
+RAW_FETCH = re.compile(r"\b(curl|wget|httpie|http)\s")
+RAW_WRITE = re.compile(
+    r"\bsed\s+(-\w*\s+)*-i|\btee\b|>>|(?<![<>=])>(?!&)|\bmv\b|"
+    r"\brm\b|\bcp\b|\btruncate\b|"
+    r"docxtool\.py['\"]?\s+(replace|insert|delete|add-cite|new)\b|"
+    r"\bzip\b|\bunzip\s+(-\w*\s+)*-\w*o")
+
+WRITERS = {"tee", "mv", "rm", "cp", "truncate", "zip"}
+FETCHERS = {"curl", "wget", "httpie", "http"}
+DOCX_WRITES = {"replace", "insert", "delete", "add-cite", "new"}
 
 
 def branch(root):
@@ -23,6 +40,78 @@ def branch(root):
                               timeout=10).stdout.strip()
     except Exception:
         return ""
+
+
+def is_this_repo(root, cwd, cdir):
+    """False when `git -C <dir>` points at some other repository."""
+    if not cdir:
+        return True
+    try:
+        top = subprocess.run(
+            ["git", "-C", os.path.join(cwd, os.path.expanduser(cdir)),
+             "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:
+        return True
+    return not top or os.path.realpath(top) == os.path.realpath(root)
+
+
+def is_bulk_add(args):
+    return any(a == "--all" or re.match(r"^-[a-zA-Z]*A", a)
+               or a in ("*", ":/") or os.path.normpath(a) == "."
+               for a in args)
+
+
+def writes_files(argv):
+    name = os.path.basename(argv[0])
+    if name in WRITERS:
+        return True
+    if name == "sed":
+        return any(re.match(r"^(-[a-zA-Z]*i|--in-place)", a)
+                   for a in argv[1:])
+    if name == "unzip":
+        return any(re.match(r"^-[a-zA-Z]*o", a) for a in argv[1:])
+    if name == "find":
+        return "-delete" in argv
+    for k, a in enumerate(argv[:-1]):
+        if os.path.basename(a) == "docxtool.py":
+            return argv[k + 1] in DOCX_WRITES
+    return False
+
+
+def inspect(cmd, root, cwd):
+    """What a shell command does: {bulk_add, commit, fetch, write}."""
+    try:
+        commands = scan(cmd)
+    except ShellParseError:
+        return {"bulk_add": bool(RAW_BULK_ADD.search(cmd)),
+                "commit": bool(RAW_COMMIT.search(cmd)),
+                "fetch": bool(RAW_FETCH.search(cmd)),
+                "write": bool(RAW_WRITE.search(cmd))}
+    found = dict.fromkeys(("bulk_add", "commit", "fetch", "write"), False)
+    for argv, redirected in commands:
+        found["write"] |= redirected
+        for inv in invocations(argv):
+            if not inv:
+                continue
+            name = os.path.basename(inv[0])
+            found["write"] |= writes_files(inv)
+            found["fetch"] |= name in FETCHERS
+            if name == "git":
+                sub, args, cdir = git_subcommand(inv)
+                if sub == "add" and is_bulk_add(args):
+                    found["bulk_add"] |= is_this_repo(root, cwd, cdir)
+                elif sub == "commit":
+                    found["commit"] |= is_this_repo(root, cwd, cdir)
+    return found
+
+
+def in_project(root, path):
+    try:
+        ap_, rt = os.path.abspath(path), os.path.abspath(root)
+        return os.path.commonpath([ap_, rt]) == rt
+    except ValueError:
+        return False
 
 
 def deny(msg):
@@ -44,9 +133,17 @@ def main():
     except Exception:
         sys.exit(0)
     root = repo_root()
-    try:
-        cfg = load_config(root)
-    except Exception:
+    cfg, err = try_load_config(root)
+    if err:
+        ti = data.get("tool_input", {}) or {}
+        path = ti.get("file_path") or ti.get("notebook_path") or ""
+        if path and (not in_project(root, path) or relpath(root, path)
+                     .startswith(("harness/", "harness.json"))):
+            sys.exit(0)
+        deny("BLOCKED by harness: the config cannot be read, so no rule can "
+             "be checked. Repair it first with Edit or Write (only harness/ "
+             f"is open until then).\n{err}")
+    if cfg is None:
         sys.exit(0)
 
     git = cfg.get("git", {})
@@ -74,20 +171,19 @@ def main():
 
     if tool == "Bash":
         cmd = ti.get("command", "")
+        does = inspect(cmd, root, data.get("cwd") or root)
         if git.get("enabled", True):
-            if git.get("forbid_bulk_add", True) and \
-                    re.search(r"\bgit\s+add\s+(\.|-A\b|--all\b)", cmd):
+            if git.get("forbid_bulk_add", True) and does["bulk_add"]:
                 deny("BLOCKED by harness (git.forbid_bulk_add): stage files "
                      "explicitly — git add <file> <file> ...")
             if git.get("block_commit_on_protected", True) and \
-                    re.search(r"\bgit\s+commit\b", cmd) and branch(root) in prot:
+                    does["commit"] and branch(root) in prot:
                 deny(f"BLOCKED by harness: committing on '{branch(root)}' is "
                      "forbidden. Create a branch: git checkout -b "
                      f"{'|'.join(git.get('branch_prefixes', ['feat/']))}<topic>")
 
         # Web gate also covers shell fetchers
-        if wg.get("block_bash_fetch", True) and \
-                re.search(r"\b(curl|wget|httpie|http)\s", cmd):
+        if wg.get("block_bash_fetch", True) and does["fetch"]:
             deny("BLOCKED by harness (web_gate): shell downloads bypass "
                  "the references-first gate. Use the WebFetch/WebSearch "
                  "tools (which ask the user) or have the user download "
@@ -97,12 +193,7 @@ def main():
         # docxtool mutating commands and raw zip surgery count as writes:
         # the branch gate and protected paths apply to .docx edits too.
         bg = cfg.get("enforcement", {}).get("bash_guard", {})
-        mutates = re.search(
-            r"\bsed\s+(-\w*\s+)*-i|\btee\b|>>|(?<![<>=])>(?!&)|\bmv\b|"
-            r"\brm\b|\bcp\b|\btruncate\b|"
-            r"docxtool\.py['\"]?\s+(replace|insert|delete|add-cite|new)\b|"
-            r"\bzip\b|\bunzip\s+(-\w*\s+)*-\w*o", cmd)
-        if bg.get("enabled", True) and mutates:
+        if bg.get("enabled", True) and does["write"]:
             if os.environ.get(pp.get("override_env", "ALLOW_PROTECTED")) != "1":
                 for d in pp.get("deny", []):
                     if norm(d).rstrip("/") in cmd:
@@ -122,17 +213,13 @@ def main():
     path = ti.get("file_path") or ti.get("notebook_path") or ""
     if not path:
         sys.exit(0)
-    ap_, rt = os.path.abspath(path), os.path.abspath(root)
-    try:
-        if os.path.commonpath([ap_, rt]) != rt:
-            sys.exit(0)  # outside this project
-    except ValueError:
+    if not in_project(root, path):
         sys.exit(0)
     rel = relpath(root, path)
 
     # .docx is a zip of XML — Edit/Write would corrupt it. All docx
     # editing goes through the engine CLI, which self-gates/validates.
-    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit") and \
+    if tool in ("Edit", "Write", "NotebookEdit") and \
             rel.lower().endswith(".docx") and \
             cfg.get("formats", {}).get("docx", False):
         deny("BLOCKED by harness: .docx is a binary format — Edit/Write "

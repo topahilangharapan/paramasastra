@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Paramasastra — generic, config-driven validator.
 
-ALL policy lives in harness.json at the repo root; this engine only
+ALL policy lives in harness/ (or a single harness.json); this engine only
 interprets it. Add rules by editing JSON, never this file.
 
 Usage:
@@ -166,6 +166,19 @@ def load_config(root):
             if name.endswith(".json"):
                 load_fragment(os.path.join(rd, name))
     return cfg
+
+
+def try_load_config(root):
+    """For hooks: return (config, error). load_config exits the process on
+    a syntax error, and Claude Code treats a hook's exit 1 as non-blocking,
+    so a typo in the policy would silently switch the gates off. Both
+    values are None when the project has no harness at all."""
+    if not has_config(root):
+        return None, None
+    try:
+        return load_config(root), None
+    except (SystemExit, Exception) as e:
+        return None, str(e) or type(e).__name__
 
 
 # ------------------------------------------------------------ config lint
@@ -725,37 +738,43 @@ def check_latex_structure(rel, text, cfg, findings, xref_acc):
         for rm in REF_RE.finditer(line):
             xref_acc["refs"].setdefault(rm.group(1), (rel, n))
     xref_acc["files"] += 1
+    xref_acc["scanned"].add(rel)
 
 
 def finalize_xref(cfg, xref_acc, findings):
-    """Corpus-level cross-reference checks — only meaningful when 2+
-    files were scanned together (--all, pre-commit, CI, stop gate);
-    a single file legitimately refs labels defined elsewhere."""
+    """Corpus-level cross-reference checks, run when 2+ files were
+    requested (--all, pre-commit, CI, stop gate). A single-file run is a
+    per-edit check in the middle of writing, when the label may not exist
+    yet. Labels and refs come from the whole manuscript; findings are
+    reported only for the requested files."""
     xr = cfg.get("latex_xref", {})
     if xref_acc["files"] < 2:
         return
+    requested = xref_acc["requested"]
     dup_sev = xr.get("duplicates", "error")
     if dup_sev != "off":
         for name, sites in sorted(xref_acc["labels"].items()):
             files = {s[0] for s in sites}
-            if len(files) > 1:
+            mine = [s for s in sites if s[0] in requested]
+            if len(files) > 1 and mine:
                 findings.append(Finding(
-                    dup_sev, "L-XREF", sites[1][0], sites[1][1],
+                    dup_sev, "L-XREF", mine[-1][0], mine[-1][1],
                     f"\\label{{{name}}} defined in multiple files: "
                     f"{sorted(files)}"))
     unk = xr.get("unknown_refs", "error")
     if unk != "off":
         for name, (f, n) in sorted(xref_acc["refs"].items()):
-            if name not in xref_acc["labels"]:
+            if name not in xref_acc["labels"] and f in requested:
                 findings.append(Finding(
                     unk, "L-XREF", f, n,
                     f"\\ref{{{name}}} has no matching \\label in the "
-                    "scanned files"))
+                    "manuscript"))
     unrf = xr.get("unreferenced_floats", "error")
     prefixes = tuple(xr.get("float_prefixes", ["fig:", "tab:", "lst:"]))
     if unrf != "off":
         for name, sites in sorted(xref_acc["labels"].items()):
-            if name.startswith(prefixes) and name not in xref_acc["refs"]:
+            if name.startswith(prefixes) and sites[0][0] in requested \
+                    and name not in xref_acc["refs"]:
                 findings.append(Finding(
                     unrf, "L-XREF", sites[0][0], sites[0][1],
                     f"float \\label{{{name}}} is never referenced in the "
@@ -1317,6 +1336,20 @@ def check_chapter_density(cfg, chapter_acc, findings):
                     "vocabulary"))
 
 
+def add_corpus_xref(root, cfg, xref_acc):
+    """Collect labels and refs from manuscript files that were not
+    requested. Runs after the requested files, so those keep precedence
+    as the reported location."""
+    xref_acc["requested"] = set(xref_acc["scanned"])
+    if xref_acc["files"] < 2 or not cfg.get("formats", {}).get("latex", True):
+        return
+    for path in collect_all(root, cfg):
+        rel = relpath(root, path)
+        if rel.endswith(LATEX_EXT) and rel not in xref_acc["scanned"]:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                check_latex_structure(rel, f.read(), cfg, [], xref_acc)
+
+
 def collect_all(root, cfg):
     proj = cfg.get("project", {})
     files = []
@@ -1368,11 +1401,12 @@ def main():
 
     targets = collect_all(root, cfg) if args.all else args.files
     chapter_acc = {}
-    xref_acc = {"labels": {}, "refs": {}, "files": 0}
+    xref_acc = {"labels": {}, "refs": {}, "files": 0, "scanned": set()}
     for f in targets:
         check_file(root, f, cfg, findings, bib_keys, chapter_acc, xref_acc,
                    bib_entries=entries)
     check_chapter_density(cfg, chapter_acc, findings)
+    add_corpus_xref(root, cfg, xref_acc)
     finalize_xref(cfg, xref_acc, findings)
 
     errors = [f for f in findings if f.sev == "ERROR"]

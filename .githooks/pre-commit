@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Paramasastra pre-commit — steps are declared in harness.json
+# Paramasastra pre-commit — steps are declared in harness/
 # (enforcement.pre_commit.checks). Installed by scripts/install-harness.sh.
 set -uo pipefail
 
 REPO="$(git rev-parse --show-toplevel)"
 cd "$REPO"
+
+fail() { echo "✗ harness pre-commit: $1" >&2; exit 1; }
 
 CHECKS=$(python3 - <<'PY'
 import sys, os
@@ -17,9 +19,7 @@ if not pc.get("enabled", True):
 else:
     print(" ".join(pc.get("checks", [])))
 PY
-)
-
-fail() { echo "✗ harness pre-commit: $1" >&2; exit 1; }
+) || fail "the harness config cannot be read, so no check can run"
 
 for CHECK in $CHECKS; do
   case "$CHECK" in
@@ -36,28 +36,32 @@ sys.exit(1 if g.get("enabled", True) and b in g.get("protected_branches", []) el
 PY
       ;;
     protected_paths)
-      STAGED=$(git diff --cached --name-only)
-      [ -n "$STAGED" ] && python3 - $STAGED <<'PY' || true
-import sys, os
+      # --no-renames lists a moved file under its old path too, so moving
+      # a protected file away is caught like deleting it
+      python3 - <<'PY' || fail "protected_paths (override: ALLOW_PROTECTED=1 git commit ...)"
+import os, subprocess, sys
 sys.path.insert(0, os.path.join(".harness", "engine"))
 from validate import load_config, norm
 cfg = load_config(".")
 pp = cfg.get("protected_paths", {})
 if os.environ.get(pp.get("override_env", "ALLOW_PROTECTED")) == "1":
     sys.exit(0)
-bad = [f for f in sys.argv[1:]
+staged = subprocess.run(
+    ["git", "diff", "--cached", "--name-only", "--no-renames", "-z"],
+    capture_output=True, text=True, check=True).stdout.split("\0")
+bad = [f for f in staged if f
        for d in pp.get("deny", []) if norm(f).startswith(norm(d))]
 if bad:
     print("protected paths staged:", *bad, sep="\n  ", file=sys.stderr)
     sys.exit(1)
 PY
-      [ $? -ne 0 ] && fail "protected_paths (override: ALLOW_PROTECTED=1 git commit ...)"
       ;;
     validate)
-      STAGED=$(git diff --cached --name-only --diff-filter=ACM)
-      if [ -n "$STAGED" ]; then
-        # shellcheck disable=SC2086
-        python3 .harness/engine/validate.py $STAGED || fail "validation errors above"
+      STAGED=()
+      while IFS= read -r -d '' F; do STAGED+=("$F"); done \
+        < <(git diff --cached --name-only --diff-filter=ACMR -z)
+      if [ "${#STAGED[@]}" -gt 0 ]; then
+        python3 .harness/engine/validate.py "${STAGED[@]}" || fail "validation errors above"
       fi
       ;;
     citations_offline)
@@ -73,7 +77,7 @@ PY
       fi
       ;;
     *)
-      echo "harness: unknown pre-commit check '$CHECK' (harness.json)" >&2
+      echo "harness: unknown pre-commit check '$CHECK' (harness/90-enforcement.json)" >&2
       ;;
   esac
 done
