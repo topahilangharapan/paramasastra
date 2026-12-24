@@ -28,7 +28,8 @@
     // Bash mutation guard: block file-writing shell commands
     // (sed -i, >, >>, tee, mv, rm, cp, truncate) on protected branches
     // or touching protected paths — closes the bash bypass around the
-    // Edit/Write hooks:
+    // Edit/Write hooks. After each command, the files it changed are
+    // checked against the same rules, which covers scripts too:
     "bash_guard": {
       "enabled": true
     },

@@ -556,7 +556,48 @@ def gate_digest():
     return bad
 
 
+def gate_script_writes():
+    """Writes the command text does not reveal are caught afterwards."""
+    bad = []
+
+    def bash(r, script, event="PostToolUse"):
+        cmd = f"python3 -c {script!r}"
+        call = {"tool_name": "Bash", "tool_use_id": "toolu_1",
+                "tool_input": {"command": cmd}}
+        pre = r.hook("pre_tool_gate.py", **call)
+        if pre.returncode != PASS:
+            bad.append(f"{script}: refused before running")
+        subprocess.run([sys.executable, "-c", script], cwd=r.root,
+                       capture_output=True, timeout=60)
+        return r.hook("post_bash_check.py", hook_event_name=event, **call)
+
+    write = "open('{}','w').write('{}')"
+    for branch, script, want in (
+            ("feat/t", "print(1)", PASS),
+            ("feat/t", write.format("paper/s/x.tex", "Fine."), PASS),
+            ("feat/t", write.format("paper/s/x.tex", "We delve."), BLOCK),
+            ("feat/t", write.format("paper/s/n.tex", "We delve."), BLOCK),
+            ("feat/t", write.format("paper/s/n.tex", "We delve.")
+             + "; raise SystemExit(1)", BLOCK),
+            ("feat/t", write.format("_internals/paper.sty", "x"), BLOCK),
+            ("feat/t", "import os; os.remove('_internals/paper.sty')", BLOCK),
+            ("feat/t", write.format("harness/99-x.json", "{ bad"), BLOCK),
+            ("main", write.format("paper/s/x.tex", "Fine."), BLOCK),
+            ("main", "import os; os.mkdir('notes'); "
+             + write.format("notes/n.txt", "x"), PASS)):
+        with GateRepo(branch) as r:
+            got = bash(r, script).returncode
+            if got != want:
+                bad.append(f"on {branch}: {script} exit {got}, want {want}")
+    with GateRepo() as r:
+        r.write("paper/s/x.tex", BAD)
+        if bash(r, "print(1)").returncode != PASS:
+            bad.append("blamed a command for an earlier change")
+    return bad
+
+
 GATES = [
+    ("gate: files written by scripts", gate_script_writes),
     ("context digest", gate_digest),
     ("gate: bash commands", gate_bash),
     ("gate: broken config closes the gates", gate_broken_config),

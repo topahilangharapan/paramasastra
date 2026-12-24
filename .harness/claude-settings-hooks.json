@@ -31,6 +31,26 @@
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.harness/hooks/post_edit_validate.py\""
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.harness/hooks/post_bash_check.py\""
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.harness/hooks/post_bash_check.py\""
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

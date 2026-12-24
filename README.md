@@ -111,11 +111,15 @@ the loader falls back to it when no `harness/` directory exists.
 3. **CI** (`.github/workflows/harness.yml`) — full-tree validation, online
    citation verification (cached), protected-path PR gate.
 
-**Known limit of the bash guard.** It reads shell commands, including
-nested ones such as `bash -c`, `$(...)` and `xargs`. It cannot see into a
-script passed to another interpreter, so `python3 -c` can write a file
-without being stopped at that moment. The turn-end gate, pre-commit and CI
-check the resulting files.
+**How shell commands are covered.** Before a command runs, the bash guard
+reads it, including nested ones such as `bash -c`, `$(...)` and `xargs`,
+and blocks what it recognizes. It cannot see into a script passed to
+another interpreter, such as `python3 -c`. So after every command, a second
+hook compares the working tree with its earlier state and checks the
+changed files against the same rules. It reports a violation to Claude
+right away and never reverts a file. Commands still running in the
+background are left to the turn-end gate, pre-commit and CI. Files that git
+ignores are not checked.
 
 `python3 .harness/engine/selftest.py` proves the enforcement: it runs the
 validator, the Claude Code hooks and the pre-commit gate against throwaway

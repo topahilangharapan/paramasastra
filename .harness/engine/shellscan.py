@@ -6,8 +6,8 @@ in quotes. shlex is not enough: it discards the difference between a
 redirect and a quoted ">", and treats newlines as plain spaces.
 
 This is a guard against ordinary mistakes, not a sandbox. A script passed
-to an interpreter (python3 -c, node -e) is opaque to it; the turn-end
-gate, pre-commit and CI validate the resulting files.
+to an interpreter (python3 -c, node -e) is opaque to it, so
+post_bash_check.py compares the working tree after every command.
 """
 import os
 import re

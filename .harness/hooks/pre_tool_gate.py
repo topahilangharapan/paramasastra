@@ -11,12 +11,14 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "engine"))
 from validate import repo_root, try_load_config, relpath, norm  # noqa: E402
 from shellscan import (ShellParseError, git_subcommand,  # noqa: E402
                        invocations, scan)
+from worktree import snapshot, snapshot_path  # noqa: E402
 
 # Used only when the shell scanner cannot parse a command:
 RAW_BULK_ADD = re.compile(r"\bgit\s+add\s+(\.|-A\b|--all\b)")
@@ -104,6 +106,24 @@ def inspect(cmd, root, cwd):
                 elif sub == "commit":
                     found["commit"] |= is_this_repo(root, cwd, cdir)
     return found
+
+
+def record_tree(root, tool_use_id):
+    """Save the working tree state for post_bash_check.py. Best effort:
+    without it, the turn-end gate still checks the result."""
+    try:
+        path = snapshot_path(root, tool_use_id)
+        folder = os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        for name in os.listdir(folder):  # left by interrupted commands
+            old = os.path.join(folder, name)
+            if name.startswith("bash-") and \
+                    time.time() - os.path.getmtime(old) > 86400:
+                os.remove(old)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(snapshot(root), f)
+    except Exception:
+        pass
 
 
 def in_project(root, path):
@@ -208,6 +228,8 @@ def main():
                      f"command while on '{branch(root)}'. Create a feature "
                      "branch first (git checkout -b <prefix><topic>) — the "
                      "branch gate applies to bash edits too.")
+        if bg.get("enabled", True) and data.get("tool_use_id"):
+            record_tree(root, data["tool_use_id"])
         sys.exit(0)
 
     path = ti.get("file_path") or ti.get("notebook_path") or ""

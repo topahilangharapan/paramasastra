@@ -21,26 +21,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(os.path.dirname(HERE), "engine")
 sys.path.insert(0, ENGINE)
 from validate import repo_root, try_load_config  # noqa: E402
+from worktree import changed_files  # noqa: E402
 
 CHECKABLE = (".tex", ".md", ".qmd", ".Rmd", ".bib", ".docx")
-
-
-def changed_files(root):
-    """Every changed path, new directories expanded to their files. With
-    -z, a rename or copy is followed by a second field: the old path."""
-    raw = subprocess.run(
-        ["git", "-C", root, "status", "--porcelain", "-z",
-         "--untracked-files=all"],
-        capture_output=True, text=True, timeout=30, check=True).stdout
-    fields = iter(raw.split("\0"))
-    files = []
-    for entry in fields:
-        if not entry:
-            continue
-        files.append(entry[3:])
-        if "R" in entry[:2] or "C" in entry[:2]:
-            next(fields, None)
-    return files
 
 
 def notify(msg):

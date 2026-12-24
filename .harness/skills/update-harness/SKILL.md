@@ -22,6 +22,7 @@ system inconsistent. The order below produces changes that pass it.
 | Policy | `harness/` fragments + `harness/presets/` + `harness/rules.d/` | WHAT is enforced (the only place rules live) |
 | Engine | `.harness/engine/validate.py`, `.harness/engine/citecheck.py`, `.harness/engine/doctor.py` | HOW rules are checked (generic; changes rarely) |
 | Shell scanner | `.harness/engine/shellscan.py` | What a Bash command would run, for the pre-tool gate |
+| Working tree | `.harness/engine/worktree.py` | Which files changed, for the turn-end and after-Bash checks |
 | Self-test | `.harness/engine/selftest.py` | Proves that rules, hooks and pre-commit block what they should and pass what they should |
 | Docx engine | `.harness/engine/ooxml.py` (parser), `.harness/engine/docxtool.py` (edit CLI), `harness/65-docx.json` (policy) | .docx manuscripts: extraction, editing, citation-field policy |
 | Claude hooks | `.harness/hooks/` + `.harness/claude-settings-hooks.json` | Enforcement at tool-call time |
