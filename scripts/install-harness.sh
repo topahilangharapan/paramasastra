@@ -28,7 +28,7 @@ PY
 # Skills: make the harness's skills discoverable by Claude Code
 mkdir -p .claude/skills
 cp -R .harness/skills/. .claude/skills/
-echo "  ✓ skills -> .claude/skills/"
+echo "  ✓ skills -> .claude/skills/ ($(ls .harness/skills | sed 's|^|/|' | tr '\n' ' '))"
 
 # IDE integration: build ▶ buttons for IntelliJ and VS Code
 mkdir -p .idea/runConfigurations .vscode
@@ -39,17 +39,25 @@ for f in tasks.json settings.json extensions.json; do
 done
 echo "  ✓ IDE run configs -> .idea/runConfigurations + .vscode (reopen IDE)"
 
-# Slash-command wrappers: guarantee /scaffold, /draft, ... work
-mkdir -p .claude/commands
-for d in .harness/skills/*/; do
-  name="$(basename "$d")"
-  cat > ".claude/commands/${name}.md" <<WRAP
-Invoke the '${name}' skill now: read .harness/skills/${name}/SKILL.md and
-follow its activation sequence exactly, starting from step 1. Arguments
-given after the command are the intake answers: \$ARGUMENTS
-WRAP
-done
-echo "  ✓ slash commands -> .claude/commands/ ($(ls .harness/skills | tr '\n' ' '))"
+# Older versions generated a slash-command file per skill. Skills provide
+# /draft and the rest themselves, so remove those files, but only when they
+# still hold the generated text: anything else belongs to the user.
+python3 - <<'PY'
+import glob, os
+removed = 0
+for path in glob.glob(".claude/commands/*.md"):
+    name = os.path.splitext(os.path.basename(path))[0]
+    generated = (
+        f"Invoke the '{name}' skill now: read .harness/skills/{name}/SKILL.md and\n"
+        "follow its activation sequence exactly, starting from step 1. Arguments\n"
+        "given after the command are the intake answers: $ARGUMENTS\n")
+    with open(path, encoding="utf-8") as f:
+        if f.read() == generated:
+            os.remove(path)
+            removed += 1
+if removed:
+    print(f"  ✓ removed {removed} generated slash-command file(s), now provided by skills")
+PY
 
 python3 .harness/engine/doctor.py \
   || { echo "  ✗ harness is inconsistent — fix doctor errors above"; exit 1; }

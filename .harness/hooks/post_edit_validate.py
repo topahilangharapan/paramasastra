@@ -13,7 +13,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.join(os.path.dirname(HERE), "engine")
 sys.path.insert(0, ENGINE)
-from validate import repo_root, load_config, relpath  # noqa: E402
+from validate import repo_root, try_load_config, relpath  # noqa: E402
 
 HARNESS_SURFACE_PREFIXES = ("harness/", ".harness/", ".githooks/",
                             ".github/", "scripts/")
@@ -30,9 +30,12 @@ def main():
     except Exception:
         sys.exit(0)
     root = repo_root()
-    try:
-        cfg = load_config(root)
-    except Exception:
+    cfg, err = try_load_config(root)
+    if err:
+        print("The harness config can no longer be read. Repair it before "
+              f"anything else:\n{err}", file=sys.stderr)
+        sys.exit(2)
+    if cfg is None:
         sys.exit(0)
     pe = cfg.get("enforcement", {}).get("post_edit", {})
     if not pe.get("enabled", True):

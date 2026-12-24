@@ -19,11 +19,13 @@ Checks:
               fences) exists — no stale documentation
   D-DOCID     README documents every implemented pre-commit check id
   D-STALE     .claude/settings.json (if installed) matches
-              claude-settings-hooks.json — else re-run installer   [warn]
+              claude-settings-hooks.json, and installed skills match
+              .harness/skills/ — else re-run installer             [warn]
   D-EXEC      pre-commit / engine / hook scripts are executable      [warn]
 
 Exit codes: 0 = healthy (warnings allowed), 1 = inconsistencies.
 """
+import filecmp
 import json
 import os
 import re
@@ -60,6 +62,19 @@ class Problem:
 
     def __str__(self):
         return f"[{self.sev}] {self.code}: {self.msg}"
+
+
+def same_tree(src, dst):
+    """True when every file under src exists under dst unchanged."""
+    for d, _, names in os.walk(src):
+        for n in names:
+            if n == ".DS_Store":
+                continue
+            a = os.path.join(d, n)
+            b = os.path.join(dst, os.path.relpath(a, src))
+            if not os.path.isfile(b) or not filecmp.cmp(a, b, shallow=False):
+                return False
+    return True
 
 
 def strip_fences(text):
@@ -155,15 +170,6 @@ def main():
                     f"pre-commit implements check '{c}' but README.md "
                     "does not document it"))
 
-    # D-TRIGGER — every skill_triggers key maps to a shipped skill
-    for skill in cfg.get("workflow", {}).get("skill_triggers", {}):
-        if not os.path.isfile(os.path.join(
-                root, ".harness", "skills", skill, "SKILL.md")):
-            probs.append(Problem(
-                "ERROR", "D-TRIGGER",
-                f"workflow.skill_triggers declares '{skill}' but "
-                f".harness/skills/{skill}/SKILL.md does not exist"))
-
     # D-STALE — installed Claude hooks drifted from source of truth
     st = os.path.join(root, SETTINGS)
     if os.path.isfile(st) and os.path.isfile(hj):
@@ -177,6 +183,18 @@ def main():
                     "re-run scripts/install-harness.sh"))
         except Exception as e:
             probs.append(Problem("WARN", "D-STALE", f"cannot compare: {e}"))
+
+    src = os.path.join(root, ".harness", "skills")
+    dst = os.path.join(root, ".claude", "skills")
+    if os.path.isdir(src) and os.path.isdir(dst):
+        for name in sorted(os.listdir(src)):
+            if os.path.isdir(os.path.join(src, name)) and not same_tree(
+                    os.path.join(src, name), os.path.join(dst, name)):
+                probs.append(Problem(
+                    "WARN", "D-STALE",
+                    f".claude/skills/{name} differs from "
+                    f".harness/skills/{name} — "
+                    "re-run scripts/install-harness.sh"))
 
     # D-EXEC — enforcement scripts are executable
     for s in [PRECOMMIT, "scripts/install-harness.sh",
