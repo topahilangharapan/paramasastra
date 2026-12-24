@@ -35,32 +35,6 @@
     // Marker severity in normal validation runs. The review skill and
     // final gates run `validate.py --strict-markers` where any marker
     // becomes an ERROR (delivered content must contain none).
-    "marker_severity": "warn",
-
-    // Skill auto-activation: when the user's prompt contains one of
-    // these keywords, the per-turn hook injects a hard directive to
-    // invoke that skill — skill triggering no longer depends on the
-    // model noticing on its own. Keys must match .harness/skills/
-    // directory names (the doctor verifies this).
-    "skill_triggers": {
-      "scaffold":       ["scaffold", "outline the", "chapter structure",
-                         "plan the chapter", "plan the section"],
-      "draft":          ["draft", "write section", "write the section",
-                         "fill in the content", "write prose"],
-      "review":         ["review", "audit", "quality check", "verify section"],
-      "revise":         ["revise", "rewrite section", "modify section",
-                         "change section", "expand section", "shorten section"],
-      "fix-figure":     ["fix figure", "fix the figure", "figure overlap",
-                         "diagram broken", "arrows misaligned"],
-      "defend":         ["grill me", "defend", "viva", "defense prep",
-                         "mock exam", "quiz me"],
-      "update-harness": ["update the harness", "harness rule",
-                         "add a rule", "change the policy"],
-      // Bare "setup" is deliberately absent: it would false-fire on
-      // prompts like "setup a figure environment". /setup still works.
-      "setup":          ["set up the project", "setup the project",
-                         "initialize the template", "initialize the project",
-                         "new project from template", "configure this template"]
-    }
+    "marker_severity": "warn"
   }
 }

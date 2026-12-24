@@ -535,7 +535,29 @@ def gate_xref_subset():
     return bad
 
 
+def gate_digest():
+    bad = []
+    with GateRepo("main") as r:
+        def run(event):
+            return r.hook("inject_digest.py", hook_event_name=event,
+                          prompt="what does the review skill do?").stdout
+        start, turn = run("SessionStart"), run("UserPromptSubmit")
+        for want in ("Research scope:", "Commit trailer:",
+                     "Allowed entry types:", "Source shelf:"):
+            if want not in start:
+                bad.append(f"session digest lacks {want!r}")
+        if "protected" not in turn:
+            bad.append("prompt line does not warn about a protected branch")
+        if len(turn) > 300:
+            bad.append(f"prompt line is {len(turn)} characters, limit 300")
+        r.write("harness/99-x.json", "{ bad")
+        if "cannot be read" not in run("UserPromptSubmit"):
+            bad.append("broken config is not announced")
+    return bad
+
+
 GATES = [
+    ("context digest", gate_digest),
     ("gate: bash commands", gate_bash),
     ("gate: broken config closes the gates", gate_broken_config),
     ("gate: turn end", gate_stop),

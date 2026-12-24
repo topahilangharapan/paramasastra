@@ -12,7 +12,9 @@
     },
     // CI:
     "ci": { "citations_online": true },
-    // Per-turn context digest (anti-forgetting for judgment rules):
+    // Context digest: scope, citation and git values from this config at
+    // session start and after compaction, plus the current branch with
+    // each prompt. extra_lines are added to the session-start part:
     "digest": {
       "enabled": true,
       "extra_lines": []
